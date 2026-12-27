@@ -1,9 +1,6 @@
 # PPO training with domain randomization enabled
-# Current DR scope: depth sensor noise + spawn position/yaw jitter
-# Proposal also requires (not yet implemented):
-#   Physics:  mass, inertia, motor gain, and wind disturbance randomization
-#   Sensors:  IMU drift/bias injection, optical flow noise, simulated visual degradation
-# See CLAUDE.md Known Issue #7 for implementation notes.
+# Randomised: depth noise and clip range, start pose, velocity drift and bias,
+# velocity noise, wind and motor lag. Not randomised: mass, inertia, motor gain.
 
 env:
   ip: ""
@@ -24,7 +21,7 @@ reward:
 
 domain_randomization:
   enabled: true
-  depth_noise_std: 0.02       # ~5% Gaussian noise on normalized depth
+  depth_noise_std: 0.02       # Gaussian std on normalised depth (0.4 m at 20 m clip)
   spawn_radius_m: 5.0         # Random spawn within 5m of origin
   vio_enabled: true
   vio_drift_std_per_step: 0.01

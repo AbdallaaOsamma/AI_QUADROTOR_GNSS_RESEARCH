@@ -598,6 +598,7 @@ class AirSimDroneEnv(gym.Env):
             "has_collided": has_collided,
             "x_gt": float(kin_for_info.position.x_val),
             "y_gt": float(kin_for_info.position.y_val),
+            "z_gt": float(kin_for_info.position.z_val),
         }
         if self._vio_enabled:
             info["x_est"] = float(self._vio_pos_est[0])

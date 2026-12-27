@@ -1,4 +1,4 @@
-.PHONY: install check-env train eval deploy lint test clean
+.PHONY: install check-env train eval deploy lint test paper clean
 
 # Default Python — override with: make train PYTHON=python3.11
 PYTHON ?= python
@@ -14,13 +14,17 @@ train:
 	$(PYTHON) -m src.training.train --config $(CONFIG)
 
 eval:
-	$(PYTHON) -m src.evaluation.evaluate --model $(MODEL) --config $(CONFIG)
+	$(PYTHON) -m scripts.run_full_eval --model $(MODEL) --config $(CONFIG)
+
+paper:
+	$(PYTHON) paper/make_tables.py
+	$(PYTHON) paper/make_figures.py
 
 deploy:
 	$(PYTHON) -m src.deployment.deploy --model $(MODEL) --config $(CONFIG)
 
 lint:
-	$(PYTHON) -m ruff check src/ scripts/ tests/
+	$(PYTHON) -m ruff check src/ scripts/ tests/ paper/
 
 test:
 	$(PYTHON) -m pytest tests/ -v

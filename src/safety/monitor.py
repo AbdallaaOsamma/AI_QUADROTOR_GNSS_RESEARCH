@@ -21,6 +21,8 @@ class SafetyLimits:
     proximity_scale_min: float = 0.2
     altitude_tolerance_m: float = 1.0
     comms_timeout_ms: float = 500.0
+    side_proximity_threshold_m: float = 1.0
+    side_correction_vy: float = 0.5
 
     @classmethod
     def from_cfg(cls, cfg: dict | None = None) -> SafetyLimits:
@@ -87,6 +89,32 @@ class SafetyMonitor:
     def is_estopped(self) -> bool:
         return self._e_stop
 
+    def lateral_correction(
+        self, vy: float, left_depth_m: float, right_depth_m: float
+    ) -> tuple[float, dict]:
+        """Apply lateral velocity correction when side obstacles are detected.
+
+        If an obstacle is within ``side_proximity_threshold_m`` on the left,
+        push right (+vy).  If on the right, push left (-vy).  When both sides
+        are blocked the corrections cancel and the RL policy output is kept.
+
+        Returns corrected vy and a dict with side proximity flags.
+        """
+        thr = self.limits.side_proximity_threshold_m
+        corr = self.limits.side_correction_vy
+        left_close = left_depth_m < thr
+        right_close = right_depth_m < thr
+        correction = 0.0
+        if left_close:
+            correction += corr   # push away from left wall
+        if right_close:
+            correction -= corr   # push away from right wall
+        return (
+            float(np.clip(vy + correction, -self.limits.max_vy, self.limits.max_vy)),
+            {"left_close": left_close, "right_close": right_close,
+             "left_depth_m": left_depth_m, "right_depth_m": right_depth_m},
+        )
+
     def __call__(
         self,
         vx: float,
@@ -95,13 +123,21 @@ class SafetyMonitor:
         min_depth_m: float | None = None,
         current_alt: float | None = None,
         target_alt: float | None = None,
+        left_depth_m: float | None = None,
+        right_depth_m: float | None = None,
     ) -> tuple[float, float, float, dict]:
-        """Full safety pipeline: clamp -> proximity -> altitude check.
+        """Full safety pipeline: clamp -> proximity -> lateral -> altitude check.
 
         Returns:
             (safe_vx, safe_vy, safe_yaw_rate_deg, info_dict)
         """
-        info: dict = {"e_stop": self._e_stop, "altitude_ok": True, "prox_scale": 1.0}
+        info: dict = {
+            "e_stop": self._e_stop,
+            "altitude_ok": True,
+            "prox_scale": 1.0,
+            "left_close": False,
+            "right_close": False,
+        }
 
         if self._e_stop:
             return 0.0, 0.0, 0.0, info
@@ -109,15 +145,19 @@ class SafetyMonitor:
         # 1. Velocity clamp
         vx, vy, yaw_rate_deg = self.clamp_velocity(vx, vy, yaw_rate_deg)
 
-        # 2. Proximity scaling (only applied to forward flight — negative vx is
-        #    backward flight away from the obstacle and must not be reduced)
+        # 2. Forward proximity scaling
         if min_depth_m is not None:
             scale = self.proximity_scale(min_depth_m)
             info["prox_scale"] = scale
             if vx > 0:
                 vx *= scale
 
-        # 3. Altitude guard
+        # 3. Lateral side-obstacle correction
+        if left_depth_m is not None and right_depth_m is not None:
+            vy, side_info = self.lateral_correction(vy, left_depth_m, right_depth_m)
+            info.update(side_info)
+
+        # 4. Altitude guard
         if current_alt is not None and target_alt is not None:
             alt_ok = self.check_altitude(current_alt, target_alt)
             info["altitude_ok"] = alt_ok

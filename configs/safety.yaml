@@ -8,3 +8,5 @@ proximity_threshold_m: 1.5
 proximity_scale_min: 0.2
 altitude_tolerance_m: 1.0
 comms_timeout_ms: 500.0
+side_proximity_threshold_m: 1.0   # trigger lateral correction within 1m
+side_correction_vy: 0.5           # m/s push away from side wall

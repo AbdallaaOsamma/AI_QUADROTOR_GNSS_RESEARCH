@@ -21,7 +21,7 @@ from stable_baselines3.common.vec_env import DummyVecEnv, VecFrameStack
 
 from src.environments.airsim_env import AirSimDroneEnv
 from src.safety.monitor import SafetyMonitor
-from src.safety.roi_utils import centre_roi_min_depth
+from src.safety.roi_utils import centre_roi_min_depth, side_roi_min_depth
 
 
 def make_env(cfg: dict):
@@ -30,14 +30,17 @@ def make_env(cfg: dict):
     return _init
 
 
-def _get_center_roi_min_depth(raw_env: AirSimDroneEnv) -> float:
-    """Extract minimum depth (metres) from centre 30% ROI of depth image."""
+def _get_depth_roi(raw_env: AirSimDroneEnv) -> tuple[float, float, float]:
+    """Return (centre, left, right) minimum depths in metres from the depth image."""
     depth_img = raw_env.state["image"]
     if depth_img is None or depth_img.size == 0:
-        return float("inf")
-    # depth_img is normalized [0, 1]; convert to metres before the shared utility
+        return float("inf"), float("inf"), float("inf")
     depth_m = depth_img.astype(np.float32) * raw_env.depth_clip_m
-    return centre_roi_min_depth(depth_m)
+    return (
+        centre_roi_min_depth(depth_m),
+        side_roi_min_depth(depth_m, "left"),
+        side_roi_min_depth(depth_m, "right"),
+    )
 
 
 def main():
@@ -133,7 +136,7 @@ def main():
 
             # Safety filter on the raw action before env.step processes it
             if safety is not None:
-                min_depth = _get_center_roi_min_depth(raw_env)
+                min_depth, left_depth, right_depth = _get_depth_roi(raw_env)
 
                 # Get current altitude from AirSim
                 state = client.getMultirotorState()
@@ -149,10 +152,13 @@ def main():
                     min_depth_m=min_depth,
                     current_alt=current_alt,
                     target_alt=target_alt,
+                    left_depth_m=left_depth,
+                    right_depth_m=right_depth,
                 )
 
                 # Track safety interventions
-                if safety_info["prox_scale"] < 1.0 or safety_info["e_stop"]:
+                if safety_info["prox_scale"] < 1.0 or safety_info["e_stop"] \
+                        or safety_info["left_close"] or safety_info["right_close"]:
                     safety_interventions += 1
 
                 # Convert back to [-1,1] for env.step

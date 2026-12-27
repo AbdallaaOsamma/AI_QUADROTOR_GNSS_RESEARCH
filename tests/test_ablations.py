@@ -89,6 +89,20 @@ def test_ablation_no_dr_overrides_structure():
     assert dr["spawn_radius_m"] == 0.0
 
 
+def test_ablation_with_dr_enables_randomization():
+    """abl3_with_dr must switch randomisation on: the base config does not."""
+    import importlib
+
+    run_ablations = importlib.import_module("scripts.run_ablations")
+    exp = next(e for e in run_ablations.ABLATIONS if e["name"] == "abl3_with_dr")
+    cmd = run_ablations.build_command(exp, total_timesteps=4096)
+
+    dr = json.loads(cmd[cmd.index("--overrides") + 1])["domain_randomization"]
+    assert dr["enabled"] is True
+    assert dr["depth_noise_std"] > 0
+    assert dr["spawn_radius_m"] > 0
+
+
 def test_ablation_only_full_names():
     """--only with full experiment names must succeed (exit 0)."""
     result = subprocess.run(
@@ -108,7 +122,7 @@ def test_ablation_only_full_names():
 
 
 def test_ablation_only_shorthand_names():
-    """--only with shorthand suffixes (documented in CLAUDE.md) must succeed (exit 0)."""
+    """--only with shorthand suffixes must succeed (exit 0)."""
     result = subprocess.run(
         [
             sys.executable,

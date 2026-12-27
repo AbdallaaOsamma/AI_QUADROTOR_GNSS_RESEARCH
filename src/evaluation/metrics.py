@@ -28,6 +28,25 @@ def distance_before_collision(trajectory: list[dict]) -> float:
     return total
 
 
+def net_displacement(trajectory: list[dict]) -> float:
+    """Straight-line distance (m) between the first and last positions."""
+    if len(trajectory) < 2:
+        return 0.0
+    a, b = trajectory[0], trajectory[-1]
+    return math.hypot(b["x"] - a["x"], b["y"] - a["y"])
+
+
+def max_distance_from_start(trajectory: list[dict]) -> float:
+    """Largest straight-line distance (m) reached from the first position.
+
+    Together with path length this separates circling from travelling.
+    """
+    if not trajectory:
+        return 0.0
+    a = trajectory[0]
+    return max(math.hypot(r["x"] - a["x"], r["y"] - a["y"]) for r in trajectory)
+
+
 def collision_rate(episodes: list[dict]) -> float:
     """Fraction of episodes that ended in collision.
 
@@ -166,9 +185,8 @@ def localisation_drift(trajectory: list[dict]) -> float:
         absent (e.g. when running on AirSim ground-truth kinematics directly).
 
     Note:
-        This metric requires a VIO pipeline to produce 'x_est'/'y_est' values.
-        Until Known Issue #10 (VIO pipeline) is implemented, trajectory dicts
-        will not contain estimation data and this function will return 0.0.
+        This metric requires 'x_est'/'y_est' values, which are only produced when
+        the simulated VIO model is enabled in the config.
     """
     errors = []
     for row in trajectory:
@@ -221,6 +239,8 @@ def compute_episode_summary(
     """
     summary = {
         "distance_before_collision_m": round(distance_before_collision(trajectory), 2),
+        "net_displacement_m": round(net_displacement(trajectory), 2),
+        "max_distance_from_start_m": round(max_distance_from_start(trajectory), 2),
         "average_speed_ms": round(average_speed(trajectory, dt), 3),
         "path_smoothness_accel_ms2": round(path_smoothness(trajectory, dt), 3),
         "survival_time_s": round(survival_time(trajectory, dt), 2),

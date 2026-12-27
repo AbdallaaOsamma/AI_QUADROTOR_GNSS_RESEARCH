@@ -1,11 +1,14 @@
 """Run comprehensive evaluation protocol on a trained model.
 
 Executes the full evaluation pipeline:
-  1. N episodes with fixed seeds for reproducibility
+  1. N deterministic episodes, all from the same start pose
   2. Per-episode trajectory CSV + metrics
   3. Aggregate summary JSON
   4. Worst-K episode failure analysis
   5. Trajectory plots for best, median, and worst episodes
+
+Episodes are near-repetitions of one flight unless domain randomisation is
+enabled in the config, so they are not independent trials.
 
 Usage:
     python -m scripts.run_full_eval --model logs/ppo/best_model/best_model.zip
@@ -20,7 +23,7 @@ from datetime import datetime
 
 import numpy as np
 import yaml
-from stable_baselines3 import PPO
+from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, VecFrameStack
 
@@ -34,8 +37,13 @@ def make_env(cfg: dict):
     return _init
 
 
-def run_episode(model, vec_env, client, dt, max_steps, seed=None):
-    """Run a single evaluation episode and return trajectory + summary."""
+def run_episode(model, vec_env, dt, max_steps):
+    """Run a single evaluation episode and return trajectory + summary.
+
+    Positions come from the step ``info`` dict, not from the simulator client.
+    The vectorised environment resets itself as soon as an episode ends, so a
+    client query after the last step returns the start pose of the next episode.
+    """
     obs = vec_env.reset()
     trajectory = []
     collided = False
@@ -47,10 +55,8 @@ def run_episode(model, vec_env, client, dt, max_steps, seed=None):
         action, _ = model.predict(obs, deterministic=True)
         obs, reward, done, infos = vec_env.step(action)
 
-        state = client.getMultirotorState()
-        pos = state.kinematics_estimated.position
-        x, y, z = pos.x_val, pos.y_val, pos.z_val
         info = infos[0]
+        x, y, z = info["x_gt"], info["y_gt"], info["z_gt"]
 
         trajectory.append({
             "step": step,
@@ -62,8 +68,8 @@ def run_episode(model, vec_env, client, dt, max_steps, seed=None):
         })
 
         if done[0]:
-            if info.get("r_collision", 0.0) < 0:
-                collided = True
+            # Use the flag, not the reward: w_collision may be zero.
+            collided = bool(info.get("has_collided", False))
             # Collect waypoint metrics if goal navigation is active
             if "goals_reached" in info:
                 goals_reached = info["goals_reached"]
@@ -86,6 +92,8 @@ def main():
     parser = argparse.ArgumentParser(description="Comprehensive model evaluation")
     parser.add_argument("--model", type=str, required=True, help="Path to .zip model")
     parser.add_argument("--config", type=str, default="configs/train_ppo.yaml")
+    parser.add_argument("--algo", type=str, default="ppo", choices=["ppo", "sac"], help="Algorithm used to train the model")
+    parser.add_argument("--frame_stack", type=int, default=None, help="Depth frames per observation (default: read from the saved model)")
     parser.add_argument("--episodes", type=int, default=20, help="Number of episodes")
     parser.add_argument("--output_dir", type=str, default=None)
     parser.add_argument("--worst_k", type=int, default=3, help="Number of worst episodes to flag")
@@ -96,7 +104,10 @@ def main():
 
     dt = cfg.get("env", {}).get("dt", 0.1)
     max_steps = cfg.get("env", {}).get("max_steps", 1024)
-    frame_stack = cfg.get("frame_stack", 4)
+    algo_cls = SAC if args.algo == "sac" else PPO
+    frame_stack = args.frame_stack
+    if frame_stack is None:
+        frame_stack = algo_cls.load(args.model, device="cpu").observation_space["image"].shape[-1]
 
     if args.output_dir:
         out_dir = args.output_dir
@@ -108,10 +119,7 @@ def main():
     # Environment setup
     vec_env = DummyVecEnv([make_env(cfg)])
     vec_env = VecFrameStack(vec_env, n_stack=frame_stack, channels_order="last")
-    model = PPO.load(args.model, env=vec_env)
-
-    raw_env = vec_env.envs[0].env
-    client = raw_env.client
+    model = algo_cls.load(args.model, env=vec_env)
 
     print(f"[eval] Model: {args.model}")
     print(f"[eval] Episodes: {args.episodes}")
@@ -123,7 +131,7 @@ def main():
 
     for ep in range(args.episodes):
         print(f"\n[eval] Episode {ep + 1}/{args.episodes}")
-        trajectory, summary = run_episode(model, vec_env, client, dt, max_steps, seed=ep)
+        trajectory, summary = run_episode(model, vec_env, dt, max_steps)
         summary["episode"] = ep + 1
         all_summaries.append(summary)
         all_trajectories.append(trajectory)
@@ -143,7 +151,7 @@ def main():
     avg_dbc = np.mean([s["distance_before_collision_m"] for s in all_summaries])
     col_rate = sum(1 for s in all_summaries if s["collided"]) / len(all_summaries)
     avg_speed = np.mean([s["average_speed_ms"] for s in all_summaries])
-    avg_smoothness = np.mean([s["path_smoothness_jerk"] for s in all_summaries])
+    avg_smoothness = np.mean([s["path_smoothness_accel_ms2"] for s in all_summaries])
 
     # Waypoint metrics (only populated if goal_navigation is active)
     gcr = goal_completion_rate(all_summaries)
@@ -181,7 +189,7 @@ def main():
         "avg_distance_before_collision_m": round(float(avg_dbc), 2),
         "collision_rate": round(float(col_rate), 3),
         "avg_speed_ms": round(float(avg_speed), 3),
-        "avg_path_smoothness_jerk": round(float(avg_smoothness), 3),
+        "avg_path_smoothness_accel_ms2": round(float(avg_smoothness), 3),
         "worst_episodes": failure_analysis,
         "episode_summaries": all_summaries,
     }

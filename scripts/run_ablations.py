@@ -11,7 +11,7 @@ Each ablation trains a separate PPO agent and logs to TensorBoard.
 Usage:
     python scripts/run_ablations.py
     python scripts/run_ablations.py --timesteps 200000
-    python scripts/run_ablations.py --timesteps 1000000 --skip abl3_frame_stack_1
+    python scripts/run_ablations.py --timesteps 1000000 --skip abl2_frames_1
 """
 import argparse
 import json
@@ -43,7 +43,7 @@ ABLATIONS = [
     # Ablation 2: Frame stack depth
     {
         "name": "abl2_frames_4",
-        "description": "Baseline: 4-frame stack (temporal history)",
+        "description": "4-frame stack (temporal history)",
         "base_config": "configs/train_ppo.yaml",
         "reward_config": None,
     },
@@ -57,9 +57,18 @@ ABLATIONS = [
     # Ablation 3: Domain randomization
     {
         "name": "abl3_with_dr",
-        "description": "Baseline: domain randomization enabled",
+        "description": "Domain randomization enabled (depth noise + spawn pose)",
         "base_config": "configs/train_ppo.yaml",
         "reward_config": None,
+        # train_ppo.yaml has no domain_randomization section, so it must be switched
+        # on here. Run C in the paper predates this fix and trained without it.
+        "overrides": {
+            "domain_randomization": {
+                "enabled": True,
+                "depth_noise_std": 0.05,
+                "spawn_radius_m": 5.0,
+            }
+        },
     },
     {
         "name": "abl3_no_dr",

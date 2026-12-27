@@ -47,13 +47,18 @@ jobs:
           pip install -e . --no-deps
 
       - name: Lint with ruff
-        run: ruff check src/ tests/ scripts/
+        run: ruff check src/ tests/ scripts/ paper/
 
       - name: Run tests
         run: |
           pytest tests/ -v --tb=short \
             --ignore=tests/test_export_tensorrt.py \
             -p no:warnings
+
+      - name: Rebuild the paper's tables and figures
+        run: |
+          python paper/make_tables.py
+          python paper/make_figures.py --out /tmp/figures
 
       - name: Upload coverage report
         if: matrix.python-version == '3.11'

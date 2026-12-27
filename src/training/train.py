@@ -1,5 +1,5 @@
 """
-Train a PPO agent on the AirSim Quadrotor environment.
+Train a PPO or SAC agent on the AirSim quadrotor environment.
 
 Usage:
     python -m src.training.train --config configs/train_ppo.yaml
@@ -13,10 +13,9 @@ import socket
 import time
 from datetime import datetime
 
-# Default AirSim shortcut — auto-launched if AirSim is not already running.
-_DEFAULT_AIRSIM_PATH = (
-    r"C:\Users\bedor\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\AirSimNH.lnk"
-)
+# AirSim shortcut or executable to launch if AirSim is not already running (Windows).
+# Set the AIRSIM_PATH environment variable or pass --airsim_path.
+_DEFAULT_AIRSIM_PATH = os.environ.get("AIRSIM_PATH", "")
 _AIRSIM_STARTUP_TIMEOUT_S = 90
 
 

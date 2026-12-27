@@ -36,7 +36,7 @@
 
 ## Checklist
 
-- [ ] PR targets `develop`, not `main`
+- [ ] New behaviour has a test
 - [ ] Self-reviewed the diff
 - [ ] No secrets / credentials committed
 - [ ] Docstrings updated for changed public functions

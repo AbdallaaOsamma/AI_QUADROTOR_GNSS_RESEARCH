@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this code or data, please cite it as below."
+type: software
+title: "Depth-Based Reinforcement Learning for Quadrotor Flight in AirSim"
+authors:
+  - family-names: Shoaeb
+    given-names: Abdalla
+    affiliation: "Heriot-Watt University Dubai"
+version: 1.1.0
+date-released: 2026-12-27
+license: MIT
+repository-code: "https://github.com/AbdallaaOsamma/AI_QUADROTOR_GNSS_RESEARCH"
+keywords:
+  - deep reinforcement learning
+  - quadrotor
+  - depth perception
+  - collision avoidance
+  - reproducibility

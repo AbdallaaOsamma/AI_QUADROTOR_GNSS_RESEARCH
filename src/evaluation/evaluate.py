@@ -106,9 +106,9 @@ def main():
 
             info = infos[0]
 
-            # Get world-frame position from AirSim
+            # Heading from AirSim; position from info, which predates the automatic
+            # reset that follows the last step of an episode.
             state = client.getMultirotorState()
-            pos = state.kinematics_estimated.position
             orient = state.kinematics_estimated.orientation
             yaw = float(np.degrees(
                 np.arctan2(
@@ -117,7 +117,7 @@ def main():
                 )
             ))
 
-            x, y, z = pos.x_val, pos.y_val, pos.z_val
+            x, y, z = info["x_gt"], info["y_gt"], info["z_gt"]
             vx = info.get("vx_body", 0.0)
 
             # Distance tracking
@@ -136,7 +136,7 @@ def main():
             prev_yaw = yaw
 
             # Collision tracking
-            if info.get("r_collision", 0.0) < 0:
+            if info.get("has_collided", False):
                 num_collisions += 1
 
             trajectory.append({
@@ -157,7 +157,9 @@ def main():
                 num_episodes += 1
                 print(f"  [EPISODE {num_episodes}] dist={total_distance:.1f}m "
                       f"collisions={num_collisions}")
-                # VecEnv auto-resets; continue
+                # VecEnv auto-resets; do not count the jump back to the start
+                prev_pos = None
+                prev_yaw = None
 
     except KeyboardInterrupt:
         print("\n[nav_test] Interrupted by user.")

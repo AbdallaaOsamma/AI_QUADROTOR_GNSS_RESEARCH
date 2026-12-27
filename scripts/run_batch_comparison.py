@@ -186,7 +186,7 @@ def print_table(comparison: dict, waypoint_data: dict[str, dict]):
     )
 
     for rank, (name, metrics) in enumerate(sorted_experiments, 1):
-        smoothness = waypoint_data.get(name, {}).get("avg_path_smoothness_jerk", float("nan"))
+        smoothness = waypoint_data.get(name, {}).get("avg_path_smoothness_accel_ms2", float("nan"))
         gcr = waypoint_data.get(name, {}).get("goal_completion_rate")
         gcr_str = f"  GCR={gcr:.1%}" if gcr is not None else ""
         print(
@@ -283,7 +283,7 @@ def main():
             with open(path) as f:
                 data = json.load(f)
             extra[name] = {
-                "avg_path_smoothness_jerk": data.get("avg_path_smoothness_jerk", float("nan")),
+                "avg_path_smoothness_accel_ms2": data.get("avg_path_smoothness_accel_ms2", float("nan")),
                 "goal_completion_rate": data.get("goal_completion_rate"),
                 "mission_success_rate": data.get("mission_success_rate"),
             }

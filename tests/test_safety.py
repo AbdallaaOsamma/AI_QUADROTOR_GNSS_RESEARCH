@@ -112,3 +112,52 @@ class TestFullPipeline:
         monitor = SafetyMonitor.from_cfg(cfg)
         assert monitor.limits.max_vx == 2.0
         assert monitor.limits.proximity_threshold_m == 3.0
+
+
+class TestLateralCorrection:
+    def setup_method(self):
+        self.monitor = SafetyMonitor(SafetyLimits(
+            max_vy=1.0,
+            side_proximity_threshold_m=1.0,
+            side_correction_vy=0.5,
+        ))
+
+    def test_clear_sides_no_correction(self):
+        vy, info = self.monitor.lateral_correction(0.0, 2.0, 2.0)
+        assert vy == pytest.approx(0.0)
+        assert not info["left_close"]
+        assert not info["right_close"]
+
+    def test_left_wall_pushes_right(self):
+        vy, info = self.monitor.lateral_correction(0.0, 0.5, 2.0)
+        assert vy == pytest.approx(0.5)
+        assert info["left_close"]
+        assert not info["right_close"]
+
+    def test_right_wall_pushes_left(self):
+        vy, info = self.monitor.lateral_correction(0.0, 2.0, 0.5)
+        assert vy == pytest.approx(-0.5)
+        assert not info["left_close"]
+        assert info["right_close"]
+
+    def test_both_walls_cancel(self):
+        vy, info = self.monitor.lateral_correction(0.0, 0.5, 0.5)
+        assert vy == pytest.approx(0.0)
+        assert info["left_close"]
+        assert info["right_close"]
+
+    def test_correction_clamped_to_max_vy(self):
+        # Policy already pushing right at max + correction should not exceed max_vy
+        vy, _ = self.monitor.lateral_correction(0.9, 0.5, 2.0)
+        assert vy <= 1.0
+
+    def test_full_pipeline_with_side_depths(self):
+        vx, vy, yr, info = self.monitor(
+            2.0, 0.0, 0.0,
+            min_depth_m=5.0,
+            left_depth_m=0.5,
+            right_depth_m=5.0,
+        )
+        assert info["left_close"]
+        assert not info["right_close"]
+        assert vy == pytest.approx(0.5)
