@@ -1,104 +1,98 @@
-# AI-Augmented Flight Control for Quadrotor UAV
+# Depth-Based Reinforcement Learning for Quadrotor Flight in AirSim
 
-**Development of an AI-Augmented Flight Control System for a Quadrotor UAV using Reinforcement Learning in GNSS-Denied Environments**
+[![Tests](https://github.com/AbdallaaOsamma/AI_QUADROTOR_GNSS_RESEARCH/actions/workflows/ci.yml/badge.svg)](https://github.com/AbdallaaOsamma/AI_QUADROTOR_GNSS_RESEARCH/actions/workflows/ci.yml)
+[![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A depth-only PPO agent learns autonomous navigation and obstacle avoidance in GNSS-denied environments using AirSim, generalizing across environments via domain randomization and multi-environment training. GPS is explicitly disabled in simulation; the agent relies solely on depth camera and inertial sensing. Simulation-first architecture designed for sim-to-real transfer via ONNX export and MAVLink/ROS2 integration.
+Code, configuration and logged data for the paper *Deep Reinforcement Learning for Autonomous Quadrotor Navigation in GNSS-Denied Environments via Depth-Only Perception* (A. Shoaeb, Heriot-Watt University Dubai).
 
-**Student**: Abdalla Shoaeb (H00404752)
-**Institution**: Heriot-Watt University Dubai
+PPO and SAC agents fly a simulated quadrotor from an 84×84 depth image and the body-frame velocity, without position or a map. The paper compares single-frame with four-frame depth input, tests the reward terms, and examines how far collision rate can be trusted as a measure of navigation.
 
-## Quick Start
+![Flight paths of three policies seen from above. Run F repeats a circle.](paper/figures/fig5_paths.png)
+
+*First evaluation flight of three policies, seen from above. Run F had no collisions in 20 flights because it circles near its start.*
+
+## Main results
+
+| Finding | Evidence |
+|---|---|
+| Single-frame input survived longer in training than three four-frame runs | 440 against 287 to 325 steps per episode |
+| No reward term had an effect larger than the variation between identical runs | runs A to E |
+| The evaluation result depends strongly on the checkpoint | 5 of 106 checkpoints of one run were collision-free, and each failed 5,000 steps later |
+| No collisions does not mean navigation | the policy with the best collision record flew in circles |
+
+## Reproduce the tables and figures
+
+This needs neither AirSim nor a GPU, and takes a few seconds.
 
 ```bash
-# 1. Install (editable, with dev dependencies)
+git clone https://github.com/AbdallaaOsamma/AI_QUADROTOR_GNSS_RESEARCH.git
+cd AI_QUADROTOR_GNSS_RESEARCH
+pip install -r paper/requirements.txt
+
+python paper/make_tables.py     # Tables I and II and the numbers quoted in the text
+python paper/make_figures.py    # Figs. 1 to 5, written to paper/figures/
+```
+
+`tests/test_paper_results.py` checks the logged data against the numbers printed in the paper. The data is described in [results/README.md](results/README.md).
+
+## Train and evaluate
+
+This needs Windows, Python 3.11 and the [AirSim 1.8.1](https://github.com/microsoft/AirSim/releases) Neighbourhood binary (AirSimNH). Copy `configs/settings_training.json` to `Documents/AirSim/settings.json` and start AirSim first.
+
+```bash
 pip install -e ".[dev]"
-
-# 2. Start AirSim simulator (must be running before any commands)
-
-# 3. Verify environment
 make check-env
-
-# 4. Train PPO agent (default: 1M steps)
-make train
-
-# 5. Evaluate trained model
-python -m src.evaluation.evaluate --model logs/ppo/best_model/best_model.zip
-
-# 6. Deploy with safety monitor
-python -m src.deployment.deploy --model logs/ppo/best_model/best_model.zip
 ```
 
-## Architecture
+| Runs | Command |
+|---|---|
+| A to E | `python -m scripts.run_ablations --timesteps 300000 --only full_reward frames_4 no_smoothness progress_only` |
+| F | `python -m scripts.run_ablations --timesteps 300000 --only frames_1` |
+| S (SAC) | `python -m src.training.train --algo sac --config configs/train_sac.yaml --total_timesteps 200000` |
+| Evaluation | `python -m scripts.run_full_eval --model <model.zip> --algo ppo --episodes 20` |
+
+PPO collects whole rollouts of 2,048 steps, so a budget of 300,000 steps ends at 301,056. One such run took about 14 h at six control steps per second. Runs A, B and C share one configuration, so repeat `full_reward` to add another. Seeds were not fixed, so new runs will not match the logged ones exactly.
+
+## Method in brief
+
+| Item | Setting |
+|---|---|
+| Observation | depth image, 84×84, clipped at 20 m, 1 or 4 frames; body-frame velocity (`v_x`, `v_y`, yaw rate) |
+| Action | forward ±3 m/s, lateral ±1 m/s, yaw ±45°/s, at 10 Hz; altitude held by AirSim |
+| Reward | `0.5·v_x − 100·collision − 0.1·‖a_t − a_{t−1}‖` |
+| Network | fully connected on the flattened image: 64-64 (PPO), 256-256 (SAC) |
+| Episode limit | 1,024 steps (102.4 s) |
+
+A rule-based safety monitor ([`src/safety/monitor.py`](src/safety/monitor.py)) limits velocity, slows near obstacles ahead, pushes away from obstacles at the side, flags altitude errors and stops on command. It is a deployment component and was not active in the reported experiments.
+
+## Known limitations
+
+- **Velocity is simulator ground truth.** A real vehicle would have to estimate it. A simple drift model is included (`configs/train_ppo_dr.yaml`) but is not used in the main results.
+- **The networks have no convolutional layers.** Stable-Baselines3 only selects its image encoder for 8-bit images, and this environment supplies floating-point depth.
+- **One scene, one start pose, one trained agent per setting.** Deterministic evaluation flights are near-repetitions and not independent trials.
+- **Run C was launched as a domain-randomisation run but trained without it,** because the ablation script did not enable randomisation. The script is now fixed, and the paper treats run C as a repeat of run A.
+- **The logged flights predate a logging fix.** The last row of each file is the position after the automatic reset. `paper/data.py` drops it, and `scripts/run_full_eval.py` no longer records it.
+- **Nothing here has flown on hardware.** The ROS 2 nodes in `ros_ws/` are untested outside unit tests.
+
+## Repository layout
 
 ```
-Depth Camera (84x84) --> Depth Processing --> Frame Stack (4) --+
-                                                                |--> PPO Policy --> Safety Monitor --> AirSim
-IMU / Kinematics -----> Body-Frame Velocity [vx, vy, yaw] ----+
+paper/      scripts that rebuild every table and figure, and the figures
+results/    logged data behind the paper (training, checkpoints, flights)
+src/        environment, rewards, training, evaluation, safety monitor, deployment
+scripts/    ablations, evaluation, batch comparison, export
+configs/    all training, reward, environment and safety settings
+tests/      unit tests, which run without AirSim
+ros_ws/     ROS 2 nodes for inference and the safety monitor (experimental)
 ```
 
-- **Observation**: Dict{depth: (84,84,4), velocity: (3,)} after frame stacking
-- **Policy**: PPO with MultiInputPolicy (NatureCNN + MLP)
-- **Action**: Continuous [-1,1]^3 scaled to [vx, vy, yaw_rate]
-- **Safety**: Velocity clamp, proximity scaling, altitude guard, e-stop
-- **Simulation**: Lockstep via `simContinueForTime(dt)` + `simPause(True)`
+Trained models are not included because of their size. They are available from the author on request, and [results/README.md](results/README.md) lists their checksums.
 
-## Repository Structure
+## Citation
 
-```
-src/
-  environments/     Gymnasium env wrapper + pluggable rewards
-  training/         PPO training loop, callbacks, env scheduler
-  evaluation/       Metrics, comparison tools, plotting
-  deployment/       Live inference with safety monitor
-  safety/           Hard safety envelope (velocity, proximity, altitude, e-stop)
-  control/          PID controller, AirSim interface
-  utils/            Logging, camera helpers
-scripts/
-  check_env.py      Gymnasium compliance checker
-  run_reward_sweep.py   3-config reward weight experiments
-  run_ablations.py      4 ablation experiments (reward, frames, DR, safety)
-  run_full_eval.py      20-episode comprehensive evaluation
-  export_onnx.py        ONNX export for sim-to-real transfer
-configs/
-  train_ppo.yaml        Base PPO training config
-  train_ppo_dr.yaml     Training with domain randomization
-  train_ppo_multienv.yaml  Multi-environment rotation training
-  safety.yaml           Safety monitor parameters
-  rewards/              Reward weight variants (default, aggressive, cautious)
-  environments/         Per-environment configs (AirSimNH, Blocks)
-  ablations/            Ablation experiment configs
-tests/                  Unit tests (58 tests)
-docs/                   FYP proposal, interim report, architecture
-```
+The paper has not been published yet. Until then, please cite the repository using [CITATION.cff](CITATION.cff) (on GitHub: *Cite this repository*).
 
-## Commands Reference
+## License
 
-| Command | Description |
-|---------|-------------|
-| `make install` | Install package in editable mode |
-| `make check-env` | Verify AirSim + Gymnasium |
-| `make train` | Train PPO (default config) |
-| `make eval MODEL=<path>` | Evaluate trained model |
-| `make deploy MODEL=<path>` | Deploy with safety monitor |
-| `make test` | Run unit tests |
-| `make lint` | Run ruff linter |
-| `python -m scripts.run_reward_sweep` | Reward weight sweep (3 configs) |
-| `python -m scripts.run_ablations` | 4 ablation experiments |
-| `python -m scripts.run_full_eval --model <path>` | Full 20-episode evaluation |
-| `python -m scripts.export_onnx --model <path>` | Export to ONNX |
-| `tensorboard --logdir logs/ppo/` | View training curves |
-
-## Requirements
-
-- Python 3.11+
-- AirSim simulator (with Unreal Engine)
-- CUDA-capable GPU (recommended for training)
-- See `pyproject.toml` for Python dependencies
-
-## Key Design Decisions
-
-1. **RL over classical PID control** — PID requires manual tuning and is brittle under disturbances; RL learns optimal policies via trial-and-error, enabling autonomous navigation without prior mapping
-2. **Depth-only observation** — Primary sensor for GNSS-denied state estimation; explicitly excludes GPS/GNSS signals, invariant to lighting/texture, enabling robust sim-to-real transfer in GPS-denied environments (indoor, urban canyons, tunnels)
-3. **Lockstep simulation** — Deterministic training via `simContinueForTime(dt)`, no wall-clock bottleneck
-4. **Safety as separate module** — Always-on hard envelope independent of policy exploration
-5. **AirSim + Unreal Engine** — High-fidelity physics and sensor simulation; multiple environment support for domain randomization and generalization
+[MIT](LICENSE)
